@@ -43,6 +43,8 @@ export async function initGlobe(container) {
   // v1 default: no Ion — ellipsoid + free map tiles (see terrain.js for ground model)
   if (token) {
     Cesium.Ion.defaultAccessToken = token;
+  } else {
+    viewerOptions.baseLayer = false; // else Cesium first asks Ion for its default imagery (401)
   }
 
   viewer = new Cesium.Viewer(container, viewerOptions);
