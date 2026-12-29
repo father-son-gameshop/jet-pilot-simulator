@@ -10,6 +10,8 @@ export default defineConfig({
   build: {
     rollupOptions: {
       input: {
+        index: "./index.html",
+        arcade: "./jet_pilot_simulator.html",
         earth: "./earth.html",
         helicopter: "./helicopter.html",
       },

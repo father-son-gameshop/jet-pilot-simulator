@@ -105,7 +105,7 @@ export async function initGlobe(container) {
     position: spawnPos.clone(),
     orientation: Cesium.Transforms.headingPitchRollQuaternion(spawnPos, playerHpr),
     model: {
-      uri: "/models/cesium-air.glb",
+      uri: `${import.meta.env.BASE_URL}models/cesium-air.glb`,
       scale: 5.2,
       minimumPixelSize: 72,
       maximumScale: 50000,

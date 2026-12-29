@@ -4,7 +4,7 @@
 
 import { modelHeadingFromFlight } from "./constants.js";
 
-const AIRCRAFT_MODEL_URI = "/models/cesium-air.glb";
+const AIRCRAFT_MODEL_URI = `${import.meta.env.BASE_URL}models/cesium-air.glb`;
 
 function modelScaleForType(t) {
   const L = t.length ?? 18;

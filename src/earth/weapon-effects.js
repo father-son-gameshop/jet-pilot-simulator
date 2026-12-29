@@ -11,7 +11,7 @@ const MAX_PUFFS = 16;
 const MAX_EXPLOSIONS = 10;
 const GUN_TRACER_SPEED_MPS = 5600;
 const GUN_TRACER_LENGTH_M = 280;
-const MISSILE_SPRITE_URI = "/models/missile.png";
+const MISSILE_SPRITE_URI = `${import.meta.env.BASE_URL}models/missile.png`;
 
 const tracerEntities = new Map();
 const missileEntities = new Map();
