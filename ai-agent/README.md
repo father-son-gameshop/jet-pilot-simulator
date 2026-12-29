@@ -15,7 +15,7 @@ loop every N milliseconds:
 ## Setup
 
 ```bash
-cd /Users/haimengzhou/apps/jet-pilot-simulator/ai-agent
+cd ai-agent   # from the repo folder
 npm install
 npx playwright install chromium
 ```
