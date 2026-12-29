@@ -1,5 +1,7 @@
 # Jet Pilot Simulator
 
+**▶ [Play now](https://father-son-gameshop.github.io/jet-pilot-simulator/)** Online there is no map key: Earth and helicopter modes have satellite pictures but no 3D terrain or buildings.
+
 *A game from [Father & Son Game Shop](https://github.com/father-son-gameshop).*
 
 A jet flight game, extended with a **global Earth mode** (CesiumJS) and a legacy **arcade training sortie**. Fly from real airports, run missions, meet AI traffic, and drive the sim with keyboard or an LLM agent.
