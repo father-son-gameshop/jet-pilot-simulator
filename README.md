@@ -1,6 +1,8 @@
 # Jet Pilot Simulator
 
-A jet flight game — originally designed by a 9-year-old, now extended with a **global Earth mode** (CesiumJS) and a legacy **arcade training sortie**. Fly from real airports, run missions, meet AI traffic, and drive the sim with keyboard or an LLM agent.
+*A game from [Father & Son Game Shop](https://github.com/father-son-gameshop).*
+
+A jet flight game, extended with a **global Earth mode** (CesiumJS) and a legacy **arcade training sortie**. Fly from real airports, run missions, meet AI traffic, and drive the sim with keyboard or an LLM agent.
 
 **Live dev URL:** `http://localhost:5173/earth.html` after `npm run dev`
 
@@ -57,7 +59,7 @@ Local training sortie (`jet_pilot_simulator.html`):
 ### Install and run
 
 ```bash
-git clone git@github.com:AmenZhou/jet-pilot-simulator.git
+git clone git@github.com:father-son-gameshop/jet-pilot-simulator.git
 cd jet-pilot-simulator
 npm install
 npm run dev
