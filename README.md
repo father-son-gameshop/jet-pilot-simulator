@@ -119,6 +119,34 @@ Pick **Assisted** or **Manual** in the sidebar, then **Fly**.
 
 ---
 
+## Helicopter
+
+A separate game at `http://localhost:5173/helicopter.html`, with its own instruments, sound, helipads and flight model. No jet missions, traffic or weapons.
+
+**Goal:** land on the six San Francisco helipads in order, as gently as you can.
+
+| Input | Action |
+|-------|--------|
+| **E** | Start / stop the engine (the rotor takes about 7 s to spool up) |
+| **W** / **S** | Collective up / down (hover is near 55%) |
+| **↑** / **↓** | Cyclic forward / back |
+| **←** / **→** | Cyclic left / right (bank and slide) |
+| **A** / **D** | Pedals: yaw left / right |
+| **T** | Stability assist on / off |
+| **C** / **R** | Cockpit or chase camera / reset |
+
+**Flight behaviour:** rotor torque pulls the nose right as you raise collective, extra lift in forward flight and close to the ground, and *vortex ring state* (a fast, slow-airspeed descent loses lift; fly forward to get out). With assist off the helicopter holds its tilt instead of levelling, and torque is all yours.
+
+**Landing:** slower than 3.5 m/s down and 4 m/s across the ground, nearly level.
+
+**World:** with a Cesium Ion token in `.env` you get real terrain and 3D buildings you can land on or hit. Without it the ground is flat imagery.
+
+Flight model check: `node src/heli/physics.check.js`
+
+The jet page's **Aircraft → Helicopter** option is the earlier, simpler version.
+
+---
+
 ## AI agent
 
 Headless or headed browser tests via Playwright. See [`ai-agent/README.md`](ai-agent/README.md).

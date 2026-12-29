@@ -1,3 +1,4 @@
+import { isHelicopter } from "./helicopter.js";
 import { SPEED_OF_SOUND_MS, MAX_MACH } from "./constants.js";
 import { isTakeoffActive, TAKEOFF_PHASES } from "./takeoff.js";
 import { MISSION_PHASES } from "./mission.js";
@@ -22,6 +23,7 @@ export function isApproachOrLanding(state) {
 
 /** Why hyper is blocked — null means hyper can be enabled. */
 export function hyperBlockReason(state) {
+  if (isHelicopter(state)) return "Hyper speed is jet only.";
   if (!state.flying) return "Press Fly / Enter to depart first.";
   if (state.flight.crashed) return "Respawn at an airport first.";
   if (state.flight.onGround) return "Still on the ground — rotate and climb first.";

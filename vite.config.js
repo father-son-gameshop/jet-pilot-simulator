@@ -11,6 +11,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         earth: "./earth.html",
+        helicopter: "./helicopter.html",
       },
     },
   },

@@ -9,9 +9,33 @@ const EARTH_RADIUS_M = 6371000;
 const MAX_TRACERS = 32;
 const MAX_PUFFS = 16;
 const MAX_EXPLOSIONS = 10;
+const GUN_TRACER_SPEED_MPS = 5600;
+const GUN_TRACER_LENGTH_M = 280;
+const MISSILE_SPRITE_URI = "/models/missile.png";
 
 const tracerEntities = new Map();
 const missileEntities = new Map();
+let missileTrailMaterial = null;
+
+function isValidQuaternion(q) {
+  return (
+    q &&
+    Number.isFinite(q.x) &&
+    Number.isFinite(q.y) &&
+    Number.isFinite(q.z) &&
+    Number.isFinite(q.w)
+  );
+}
+
+function missileTrailGlow(Cesium) {
+  if (!missileTrailMaterial) {
+    missileTrailMaterial = new Cesium.PolylineGlowMaterialProperty({
+      glowPower: 0.35,
+      color: Cesium.Color.fromCssColorString("#ff8833").withAlpha(0.9),
+    });
+  }
+  return missileTrailMaterial;
+}
 const puffEntities = new Map();
 const explosionEntities = new Map();
 const wreckFlameEntities = new Map();
@@ -33,6 +57,20 @@ function destinationPoint(lat, lon, bearingRad, distM) {
   return { lat: (lat2 * 180) / Math.PI, lon: (lon2 * 180) / Math.PI };
 }
 
+function haversineM(lat1, lon1, lat2, lon2) {
+  const aLat = (lat1 * Math.PI) / 180;
+  const aLon = (lon1 * Math.PI) / 180;
+  const bLat = (lat2 * Math.PI) / 180;
+  const bLon = (lon2 * Math.PI) / 180;
+  const dLat = bLat - aLat;
+  const dLon = bLon - aLon;
+  const sinLat = Math.sin(dLat / 2);
+  const sinLon = Math.sin(dLon / 2);
+  const h = sinLat * sinLat + Math.cos(aLat) * Math.cos(bLat) * sinLon * sinLon;
+  const clamped = Math.max(0, Math.min(1, h));
+  return EARTH_RADIUS_M * 2 * Math.atan2(Math.sqrt(clamped), Math.sqrt(1 - clamped));
+}
+
 function nosePoint(flight, offsetM = 14) {
   const horiz = destinationPoint(flight.lat, flight.lon, flight.heading, offsetM);
   const alt = flight.alt + Math.sin(flight.pitch) * offsetM;
@@ -41,6 +79,10 @@ function nosePoint(flight, offsetM = 14) {
 
 function posFromDegrees(Cesium, lat, lon, alt) {
   return Cesium.Cartesian3.fromDegrees(lon, lat, alt);
+}
+
+function lerp(a, b, t) {
+  return a + (b - a) * t;
 }
 
 function pushLimited(list, item, max) {
@@ -87,6 +129,11 @@ export function spawnGunEffects(state, { hitTarget = null, rangeM = 4500 } = {})
     };
   }
 
+  const tracerDist = hitTarget
+    ? haversineM(muzzle.lat, muzzle.lon, end.lat, end.lon)
+    : rangeM;
+  const tracerTtlMs = Math.max(60, (tracerDist / GUN_TRACER_SPEED_MPS) * 1000 + 40);
+
   pushLimited(
     fx.tracers,
     {
@@ -97,9 +144,10 @@ export function spawnGunEffects(state, { hitTarget = null, rangeM = 4500 } = {})
       endLat: end.lat,
       endLon: end.lon,
       endAlt: end.alt,
+      distanceM: tracerDist,
       hit: Boolean(hitTarget),
       born: now,
-      ttl: hitTarget ? 220 : 160,
+      ttl: tracerTtlMs,
     },
     MAX_TRACERS
   );
@@ -170,14 +218,29 @@ function syncTracers(viewer, fx, Cesium, now) {
 
   for (const t of fx.tracers) {
     const age = now - t.born;
-    const fade = 1 - age / t.ttl;
+    const progress = Math.min(1, age / t.ttl);
+    const fade = 1 - progress;
     const color = t.hit
       ? Cesium.Color.fromCssColorString("#ff6644").withAlpha(0.35 + fade * 0.65)
       : Cesium.Color.fromCssColorString("#ffe566").withAlpha(0.25 + fade * 0.75);
 
+    const distanceM = t.distanceM ?? 4500;
+    const lengthRatio = Math.min(0.45, GUN_TRACER_LENGTH_M / Math.max(1, distanceM));
+    const tailProgress = Math.max(0, progress - lengthRatio);
+
     const positions = [
-      posFromDegrees(Cesium, t.startLat, t.startLon, t.startAlt),
-      posFromDegrees(Cesium, t.endLat, t.endLon, t.endAlt),
+      posFromDegrees(
+        Cesium,
+        lerp(t.startLat, t.endLat, tailProgress),
+        lerp(t.startLon, t.endLon, tailProgress),
+        lerp(t.startAlt, t.endAlt, tailProgress)
+      ),
+      posFromDegrees(
+        Cesium,
+        lerp(t.startLat, t.endLat, progress),
+        lerp(t.startLon, t.endLon, progress),
+        lerp(t.startAlt, t.endAlt, progress)
+      ),
     ];
 
     let ent = tracerEntities.get(t.id);
@@ -289,69 +352,111 @@ function syncExplosions(viewer, fx, Cesium, now) {
   }
 }
 
+function missileVelocityWorld(Cesium, pos, p) {
+  const enu = p.velocityEnu;
+  if (!enu) return null;
+  const transform = Cesium.Transforms.eastNorthUpToFixedFrame(pos);
+  return Cesium.Matrix4.multiplyByPointAsVector(
+    transform,
+    new Cesium.Cartesian3(enu.east, enu.north, enu.up),
+    new Cesium.Cartesian3()
+  );
+}
+
+function missileAlignedAxis(Cesium, pos, p) {
+  const vel = missileVelocityWorld(Cesium, pos, p);
+  if (vel && Cesium.Cartesian3.magnitude(vel) > 0.01) {
+    return Cesium.Cartesian3.normalize(vel, new Cesium.Cartesian3());
+  }
+  const transform = Cesium.Transforms.eastNorthUpToFixedFrame(pos);
+  const pitch = p.pitch ?? 0;
+  const localForward = new Cesium.Cartesian3(
+    Math.sin(p.heading) * Math.cos(pitch),
+    Math.cos(p.heading) * Math.cos(pitch),
+    Math.sin(pitch)
+  );
+  const world = Cesium.Matrix4.multiplyByPointAsVector(
+    transform,
+    localForward,
+    new Cesium.Cartesian3()
+  );
+  const mag = Cesium.Cartesian3.magnitude(world);
+  return mag > 0.01 ? Cesium.Cartesian3.normalize(world, new Cesium.Cartesian3()) : Cesium.Cartesian3.UNIT_Z;
+}
+
+function exhaustPosition(Cesium, pos, p) {
+  const vel = missileVelocityWorld(Cesium, pos, p);
+  if (!vel || Cesium.Cartesian3.magnitude(vel) < 0.01) return pos;
+  const back = Cesium.Cartesian3.multiplyByScalar(
+    Cesium.Cartesian3.normalize(vel, new Cesium.Cartesian3()),
+    -3.5,
+    new Cesium.Cartesian3()
+  );
+  return Cesium.Cartesian3.add(pos, back, new Cesium.Cartesian3());
+}
+
 function syncMissiles(viewer, projectiles, Cesium) {
   const active = new Set((projectiles || []).map((p) => p.id));
   for (const [id, group] of missileEntities) {
     if (!active.has(id)) {
       if (group.body) viewer.entities.remove(group.body);
+      if (group.exhaust) viewer.entities.remove(group.exhaust);
       if (group.trail) viewer.entities.remove(group.trail);
       missileEntities.delete(id);
     }
   }
 
+  const now = performance.now();
+
   for (const p of projectiles || []) {
     const pos = posFromDegrees(Cesium, p.lat, p.lon, p.alt);
-    const hpr = new Cesium.HeadingPitchRoll(
-      modelHeadingFromFlight(p.heading),
-      p.pitch ?? 0,
-      0
-    );
-    const orientation = Cesium.Transforms.headingPitchRollQuaternion(pos, hpr);
+    const alignedAxis = missileAlignedAxis(Cesium, pos, p);
+    const pulse = 0.85 + Math.sin(now * 0.03 + (p.id?.length || 0)) * 0.15;
 
     let group = missileEntities.get(p.id);
     if (!group) {
       const body = viewer.entities.add({
         position: pos,
-        orientation,
-        cylinder: {
-          length: 5.5,
-          topRadius: 0.12,
-          bottomRadius: 0.28,
-          material: Cesium.Color.fromCssColorString("#ff9933"),
-          outline: true,
-          outlineColor: Cesium.Color.fromCssColorString("#fff0cc"),
-          outlineWidth: 1,
+        billboard: {
+          image: MISSILE_SPRITE_URI,
+          width: 40,
+          height: 10,
+          alignedAxis,
+          sizeInMeters: false,
+          disableDepthTestDistance: Number.POSITIVE_INFINITY,
         },
+      });
+      const exhaust = viewer.entities.add({
+        position: exhaustPosition(Cesium, pos, p),
         point: {
-          pixelSize: 10,
-          color: Cesium.Color.fromCssColorString("#ffee88"),
-          outlineColor: Cesium.Color.WHITE,
-          outlineWidth: 1,
+          pixelSize: 16 * pulse,
+          color: Cesium.Color.fromCssColorString("#ffaa44").withAlpha(0.9),
+          outlineColor: Cesium.Color.fromCssColorString("#ff4400").withAlpha(0.85),
+          outlineWidth: 2,
           disableDepthTestDistance: Number.POSITIVE_INFINITY,
         },
       });
       const trail = viewer.entities.add({
         polyline: {
           positions: [pos.clone(), pos.clone()],
-          width: 3,
+          width: 4,
           arcType: Cesium.ArcType.NONE,
-          material: new Cesium.PolylineGlowMaterialProperty({
-            glowPower: 0.2,
-            color: Cesium.Color.fromCssColorString("#ffaa44").withAlpha(0.85),
-          }),
+          material: missileTrailGlow(Cesium),
         },
       });
-      group = { body, trail, trailPoints: [pos.clone()] };
+      group = { body, exhaust, trail, trailPoints: [pos.clone()] };
       missileEntities.set(p.id, group);
     } else {
       group.body.position = pos;
-      group.body.orientation = orientation;
+      group.body.billboard.alignedAxis = alignedAxis;
+      group.exhaust.position = exhaustPosition(Cesium, pos, p);
+      group.exhaust.point.pixelSize = 16 * pulse;
 
       const trailPts = group.trailPoints;
       const last = trailPts[trailPts.length - 1];
-      if (!last || Cesium.Cartesian3.distance(last, pos) > 8) {
+      if (!last || Cesium.Cartesian3.distance(last, pos) > 6) {
         trailPts.push(pos.clone());
-        while (trailPts.length > 28) trailPts.shift();
+        while (trailPts.length > 36) trailPts.shift();
       }
       group.trail.polyline.positions = trailPts;
     }
@@ -494,6 +599,7 @@ export function clearWeaponEffects(viewer) {
   for (const ent of tracerEntities.values()) viewer.entities.remove(ent);
   for (const group of missileEntities.values()) {
     if (group.body) viewer.entities.remove(group.body);
+    if (group.exhaust) viewer.entities.remove(group.exhaust);
     if (group.trail) viewer.entities.remove(group.trail);
   }
   for (const ent of puffEntities.values()) viewer.entities.remove(ent);

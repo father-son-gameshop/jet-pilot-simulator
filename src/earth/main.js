@@ -1,3 +1,4 @@
+import { isHelicopter } from "./helicopter.js";
 import { AIRPORTS, DEFAULT_AIRPORT, MAX_MACH, SPEED_OF_SOUND_MS } from "./constants.js";
 import { createState, spawnAtAirport, beginFlight, prepareRunway } from "./state.js";
 import {
@@ -30,6 +31,7 @@ import { syncAimTargetMarkers, clearAimTargetMarkers } from "./aim-target-view.j
 import { getGroundHeight, getTerrainTelemetry } from "./terrain.js";
 import { computeNavTo } from "./nav.js";
 import { updateFlightPhysics, moveAlongHeading } from "./physics.js";
+import { updateHelicopterPhysics } from "./helicopter.js";
 import { maintainTraffic, updateTraffic, clearTraffic } from "./traffic.js";
 import { updateWrecks } from "./traffic-wreck.js";
 import { spawnWreckImpactEffect } from "./weapon-effects.js";
@@ -142,6 +144,7 @@ const els = {
   telTraffic: document.getElementById("telTraffic"),
   navSelect: document.getElementById("navSelect"),
   airportSelect: document.getElementById("airportSelect"),
+  aircraftSelect: document.getElementById("aircraftSelect"),
   missionBtn: document.getElementById("missionBtn"),
   cancelMissionBtn: document.getElementById("cancelMissionBtn"),
   controlModeSelect: document.getElementById("controlModeSelect"),
@@ -240,7 +243,7 @@ function syncPanel() {
     const m = state.mission;
     const dest = els.navSelect?.value;
     const origin = els.airportSelect?.value;
-    els.missionBtn.disabled = !dest || dest === origin || m?.phase === MISSION_PHASES.LANDED;
+    els.missionBtn.disabled = isHelicopter(state) || !dest || dest === origin || m?.phase === MISSION_PHASES.LANDED;
     els.missionBtn.textContent = m?.active ? "Restart mission" : "Start mission";
   }
   if (els.cancelMissionBtn) {
@@ -288,8 +291,20 @@ function onChange() {
   setAircraftVisible(state.showChase);
 }
 
+function setAircraft(id) {
+  state.aircraft = id === "helicopter" ? "helicopter" : "jet";
+  if (els.aircraftSelect) els.aircraftSelect.value = state.aircraft;
+  cancelMission(state);
+  state.altitudeHold = { active: false, targetAlt: null, userDisabled: false };
+  state.hyperSpeed = false;
+  spawnAtAirport(state, state.airportId);
+  flyToAirport(state.airportId);
+  onChange();
+}
+
 function applyRouteFromUrl() {
   const params = new URLSearchParams(window.location.search);
+  if (params.get("aircraft") === "helicopter") setAircraft("helicopter");
   const from = params.get("from")?.toUpperCase();
   const to = params.get("to")?.toUpperCase();
   if (from && AIRPORTS[from]) {
@@ -332,6 +347,10 @@ async function bootstrap() {
   applyRouteFromUrl();
 
   bindInput(state, onChange);
+  els.aircraftSelect?.addEventListener("change", () => {
+    setAircraft(els.aircraftSelect.value);
+    els.aircraftSelect.blur(); // otherwise the arrow keys would change the selection
+  });
   bindPanel(state, els, { flyToAirport, onChange, startMissionFromPanel });
   bindGlobeZoom(state, els.globe);
 
@@ -367,7 +386,7 @@ function populateAirports() {
 }
 
 function renderPresentation() {
-  syncAircraftEntity(state.flight);
+  syncAircraftEntity(state.flight, state.aircraft, state.flying);
   syncTrafficEntities(state.traffic);
   syncWreckEntities(state.wrecks);
   syncNavDestination(state.navTarget);
@@ -384,7 +403,7 @@ function renderPresentation() {
   updateCockpitOverlay(state.flight, cockpitVisible);
   if (state.flying) {
     if (state.showChase) {
-      syncChaseCamera(state.flight, state.cameraZoom ?? 1);
+      syncChaseCamera(state.flight, state.cameraZoom ?? 1, state.aircraft);
     } else {
       syncCameraFromFlight(state.flight);
     }
@@ -426,7 +445,8 @@ function stepSimulation(dt) {
     ? computeNavTo(state.flight, state.navTarget)
     : null;
 
-  const motion = updateFlightPhysics(state, dt, groundAlt);
+  const physics = isHelicopter(state) ? updateHelicopterPhysics : updateFlightPhysics;
+  const motion = physics(state, dt, groundAlt);
 
   applyAssistedControls(state, dt);
   applyAltitudeHold(state, dt);
@@ -436,7 +456,7 @@ function stepSimulation(dt) {
   }
 
   if (motion && state.flying && !state.paused && !state.flight.crashed) {
-    moveAlongHeading(state.flight, motion.horizontal, motion.dt, Cesium);
+    moveAlongHeading(state.flight, motion.horizontal, motion.dt, Cesium, motion.course);
   }
 
   maintainTraffic(state);

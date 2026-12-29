@@ -1,3 +1,4 @@
+import { isHelicopter } from "./helicopter.js";
 import { AIRPORTS, DEFAULT_AIRPORT, PHYSICS } from "./constants.js";
 import { createMissionState } from "./mission.js";
 import { MISSION_PHASES } from "./mission.js";
@@ -43,6 +44,7 @@ export function prepareRunway(state, airportId) {
 export function createState() {
   return {
     mode: "earth",
+    aircraft: "jet",
     paused: false,
     flying: false,
     gameSpeed: 1,
@@ -61,6 +63,8 @@ export function createState() {
       pitchDown: false,
       yawLeft: false,
       yawRight: false,
+      strafeLeft: false,
+      strafeRight: false,
       fireGun: false,
     },
     telemetry: {
@@ -114,6 +118,10 @@ export function beginFlight(state) {
     state.mission.phase = MISSION_PHASES.TAKEOFF;
   }
   state.hyperSpeed = false;
+  if (isHelicopter(state)) {
+    state.status = "Rotor running — hold W to lift off.";
+    return;
+  }
   initTakeoff(state);
 }
 

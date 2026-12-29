@@ -1,6 +1,11 @@
+import { isHelicopter } from "./helicopter.js";
 /** Altitude hold — maintains MSL when enabled (key L or UI toggle) */
 
 export function toggleAltitudeHold(state) {
+  if (isHelicopter(state)) {
+    state.status = "Cruise hold is jet only.";
+    return false;
+  }
   if (!state.flying || state.flight.crashed || state.flight.onGround) {
     state.status = "Altitude hold works in the air — take off first.";
     return false;

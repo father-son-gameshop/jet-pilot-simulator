@@ -1,3 +1,4 @@
+import { isHelicopter } from "./helicopter.js";
 import {
   AIRPORTS,
   CRUISE_AGL_M,
@@ -54,6 +55,7 @@ export function startMission(state, originId, destId) {
   const dest = AIRPORTS[destId];
   if (!origin || !dest) return false;
   if (originId === destId) return false;
+  if (isHelicopter(state)) return false;
 
   state.mission = {
     active: true,

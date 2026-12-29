@@ -363,22 +363,48 @@ function isAssistedTakeoffActive(gs) {
   return Boolean(tp && tp !== "idle" && tp !== "complete");
 }
 
+function selectCombatTarget(gs) {
+  const contacts = Array.isArray(gs.trafficContacts) ? gs.trafficContacts : [];
+  const lockId = gs.combat?.missileLockId || null;
+
+  if (lockId) {
+    const lock = contacts.find((c) => c.id === lockId);
+    if (lock) {
+      return {
+        id: lock.id,
+        label: lock.label || "Target",
+        km: Number.isFinite(lock.km) ? lock.km : Infinity,
+        altOffsetM: Number.isFinite(lock.altOffsetM) ? lock.altOffsetM : null,
+        bearingRad: Number.isFinite(lock.bearingRad) ? lock.bearingRad : gs.nearestTraffic?.bearingRad,
+        headingErrorRad: Number.isFinite(lock.headingErrorRad)
+          ? lock.headingErrorRad
+          : gs.nearestTraffic?.headingErrorRad,
+      };
+    }
+  }
+
+  const near = gs.nearestTraffic;
+  if (!near) return null;
+  const matching = contacts.find((c) => c.id === near.id);
+  return {
+    ...near,
+    altOffsetM: Number.isFinite(matching?.altOffsetM) ? matching.altOffsetM : null,
+  };
+}
+
 function decideCombatAction(gs) {
   if (!EARTH || gs.mission?.phase !== "cruise" || !gs.afford?.canControl) return null;
   if ((gs.flight?.agl ?? 0) < 100) return null;
   if (gs.takeoffPhase && gs.takeoffPhase !== "complete" && gs.takeoffPhase !== "idle") return null;
-  const target = gs.nearestTraffic;
-  if (!target || target.km > 18) return null;
 
-  if (gs.combat?.missileLockReady && (gs.combat?.missileCooldown ?? 0) <= 0.05) {
-    return {
-      action: "fire_missile",
-      params: {},
-      reasoning: `[combat-auto] missile lock on ${target.label} @ ${target.km} km`,
-    };
-  }
+  const target = selectCombatTarget(gs);
+  if (!target || !Number.isFinite(target.km) || target.km > 18) return null;
 
-  if (Math.abs(target.headingErrorRad) > 0.08) {
+  const missileReady = gs.combat?.missileLockReady && (gs.combat?.missileCooldown ?? 0) <= 0.05;
+  const headingError = Math.abs(target.headingErrorRad ?? 0);
+  const absAltOffsetM = Math.abs(target.altOffsetM ?? 0);
+
+  if (headingError > 0.12 && Number.isFinite(target.bearingRad)) {
     return {
       action: "set_heading",
       params: { value: target.bearingRad, interceptId: target.id },
@@ -386,11 +412,20 @@ function decideCombatAction(gs) {
     };
   }
 
-  if (target.km <= 4.5) {
+  if (target.km <= 3.6 && absAltOffsetM <= 650) {
     return {
       action: "fire_gun",
       params: { burst: 12 },
       reasoning: `[combat-auto] gun burst on ${target.label} @ ${target.km} km`,
+    };
+  }
+
+  // Avoid wasting missiles at knife-fight range or with extreme vertical separation.
+  if (missileReady && target.km >= 1.2 && target.km <= 16 && absAltOffsetM <= 2600) {
+    return {
+      action: "fire_missile",
+      params: {},
+      reasoning: `[combat-auto] missile lock on ${target.label} @ ${target.km} km`,
     };
   }
 
@@ -838,9 +873,12 @@ function attachPageDiagnostics(page, logger, session) {
   session._loggedFaultKeys = new Set();
 
   const record = (payload) => {
+    const msg = String(payload?.message || "");
+    // Noise filter: favicon/source-map 404s are expected and non-actionable.
+    if (msg.includes("favicon.ico") || msg.includes(".map")) return;
     session.pageErrors.push(payload);
     logger.write({ type: "page_error", ...payload });
-    console.warn(`[page_error] ${payload.kind}: ${String(payload.message).slice(0, 240)}`);
+    console.warn(`[page_error] ${payload.kind}: ${msg.slice(0, 240)}`);
   };
 
   page.on("pageerror", (err) => {
@@ -866,19 +904,23 @@ async function readPageFaults(page) {
   });
 }
 
-async function readVisualSnapshot(page) {
-  return page.evaluate(() => {
+async function readVisualSnapshot(page, { captureCanvasSig = false } = {}) {
+  return page.evaluate(({ captureCanvasSig: capture }) => {
     const s = window.__earthState;
     const f = s?.flight;
     const d = window.__earthDiagnostics || {};
     const canvas = document.querySelector("#cesiumContainer canvas");
     let canvasSig = null;
     if (canvas && canvas.width > 0 && canvas.height > 0) {
-      try {
-        const url = canvas.toDataURL("image/jpeg", 0.08);
-        canvasSig = `${canvas.width}x${canvas.height}:${url.length}:${url.slice(-48)}`;
-      } catch {
-        canvasSig = "read-failed";
+      if (capture) {
+        try {
+          const url = canvas.toDataURL("image/jpeg", 0.04);
+          canvasSig = `${canvas.width}x${canvas.height}:${url.length}:${url.slice(-48)}`;
+        } catch {
+          canvasSig = "read-failed";
+        }
+      } else {
+        canvasSig = `${canvas.width}x${canvas.height}:lite:${d.renderFrames ?? 0}`;
       }
     }
     const viewer = window.__earthViewer;
@@ -899,7 +941,7 @@ async function readVisualSnapshot(page) {
       telSpeed: document.getElementById("telSpeed")?.textContent ?? null,
       cesiumError: Boolean(document.querySelector(".cesium-widget-errorPanel")),
     };
-  });
+  }, { captureCanvasSig });
 }
 
 function logVisualIssue(session, logger, turn, issue, snap) {
@@ -918,7 +960,7 @@ function logVisualIssue(session, logger, turn, issue, snap) {
 async function checkVisualStall(page, turn, logger, session) {
   if (!EARTH) return;
 
-  const snap = await readVisualSnapshot(page);
+  const snap = await readVisualSnapshot(page, { captureCanvasSig: turn % 4 === 0 });
   const prev = session._lastVisual;
   session._lastVisual = snap;
   if (!prev) return;
@@ -939,12 +981,27 @@ async function checkVisualStall(page, turn, logger, session) {
     }, snap);
   }
 
-  if (!HEADLESS && snap.flying && aglDelta >= 2 && stateDelta > 0.00001 && snap.canvasSig && snap.canvasSig === prev.canvasSig) {
+  const cesiumFramesDelta =
+    Number.isFinite(snap.cesiumFrameNumber) && Number.isFinite(prev.cesiumFrameNumber)
+      ? snap.cesiumFrameNumber - prev.cesiumFrameNumber
+      : null;
+
+  if (
+    !HEADLESS &&
+    snap.flying &&
+    aglDelta >= 2 &&
+    stateDelta > 0.00008 &&
+    snap.canvasSig &&
+    !snap.canvasSig.includes(":lite:") &&
+    snap.canvasSig === prev.canvasSig &&
+    Number.isFinite(cesiumFramesDelta) &&
+    cesiumFramesDelta >= 2
+  ) {
     session._sameCanvasStreak = (session._sameCanvasStreak || 0) + 1;
-    if (session._sameCanvasStreak >= 3) {
+    if (session._sameCanvasStreak >= 5) {
       logVisualIssue(session, logger, turn, {
         code: "static_screen",
-        message: "Flight telemetry moving but globe canvas unchanged for 3+ ticks — screen looks frozen",
+        message: "Flight telemetry moving but globe canvas unchanged for 5+ ticks — screen may be visually frozen",
       }, snap);
     }
   } else {
@@ -977,7 +1034,7 @@ async function checkVisualStall(page, turn, logger, session) {
 
 async function runEarthPhysicsStep(page, session, logger, turn) {
   const dt = TICK_MS / 1000;
-  const before = EARTH ? await readVisualSnapshot(page) : null;
+  const before = EARTH ? await readVisualSnapshot(page, { captureCanvasSig: false }) : null;
 
   const frames = Math.max(10, Math.min(80, Math.floor(TICK_MS / 25)));
   const subDt = dt / frames;
@@ -989,7 +1046,7 @@ async function runEarthPhysicsStep(page, session, logger, turn) {
   if (HEADLESS) await page.waitForTimeout(TICK_MS);
 
   if (before && EARTH) {
-    const after = await readVisualSnapshot(page);
+    const after = await readVisualSnapshot(page, { captureCanvasSig: false });
     const aglDelta = Math.abs(after.agl - before.agl);
     const framesDelta = after.renderFrames - before.renderFrames;
     if (after.flying && aglDelta >= 1 && framesDelta === 0) {

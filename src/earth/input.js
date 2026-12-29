@@ -1,3 +1,4 @@
+import { isHelicopter } from "./helicopter.js";
 import { beginFlight, spawnAtAirport, AIRPORTS } from "./state.js";
 import { cancelMission, setControlMode } from "./mission.js";
 import { adjustCameraZoom } from "./cesium-view.js";
@@ -35,11 +36,20 @@ export function bindInput(state, onChange) {
       case "ArrowRight":
         state.input.yawRight = true;
         break;
+      case "KeyA":
+        state.input.strafeLeft = true;
+        break;
+      case "KeyD":
+        state.input.strafeRight = true;
+        break;
       case "KeyG":
-        state.flight.gearDown = !state.flight.gearDown;
+        if (!isHelicopter(state)) state.flight.gearDown = !state.flight.gearDown;
         break;
       case "Space":
+        // Drop button focus so its own Space-click on keyup doesn't toggle pause a second time.
+        document.activeElement?.blur?.();
         state.paused = !state.paused;
+        onChange();
         break;
       case "BracketLeft":
       case "Minus":
@@ -91,6 +101,12 @@ export function bindInput(state, onChange) {
         break;
       case "ArrowRight":
         state.input.yawRight = false;
+        break;
+      case "KeyA":
+        state.input.strafeLeft = false;
+        break;
+      case "KeyD":
+        state.input.strafeRight = false;
         break;
       case "KeyF":
         state.input.fireGun = false;

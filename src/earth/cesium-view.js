@@ -9,6 +9,9 @@ import {
 
 let viewer = null;
 let aircraftEntity = null;
+let helicopterParts = [];
+let playerVisible = false;
+let playerType = "jet";
 let destEntity = null;
 const trafficEntities = new Map();
 const wreckEntities = new Map();
@@ -256,9 +259,67 @@ export function syncNavDestination(navTarget) {
   }
 }
 
-export function syncAircraftEntity(f) {
+// Box parts in metres: x forward, y left, z up. The skids sit at the ground clearance.
+const HELICOPTER_PARTS = [
+  { at: [0, 0, 0.2], size: [3.6, 1.8, 1.8], color: "#d9362b" }, // cabin
+  { at: [1.9, 0, 0.3], size: [0.6, 1.6, 1.1], color: "#223344" }, // windscreen
+  { at: [-3.8, 0, 0.5], size: [4.2, 0.4, 0.4], color: "#d9362b" }, // tail boom
+  { at: [-5.8, 0, 1.1], size: [0.7, 0.15, 1.5], color: "#eeeeee" }, // fin
+  { at: [0, 1, -1.1], size: [3.6, 0.2, 0.2], color: "#222222" }, // skids
+  { at: [0, -1, -1.1], size: [3.6, 0.2, 0.2], color: "#222222" },
+  { at: [0, 0, 1.4], size: [10, 0.35, 0.1], color: "#222222", spin: true }, // rotor blades
+  { at: [0, 0, 1.4], size: [0.35, 10, 0.1], color: "#222222", spin: true },
+];
+
+function syncHelicopter(f, pos, hpr, spinning) {
+  if (!helicopterParts.length) {
+    // Callback properties: boxes reassigned every frame would be rebuilt forever and never drawn.
+    helicopterParts = HELICOPTER_PARTS.map((part) => {
+      const pose = { position: pos, orientation: Cesium.Quaternion.IDENTITY };
+      const entity = viewer.entities.add({
+        position: new Cesium.CallbackPositionProperty(() => pose.position, false),
+        orientation: new Cesium.CallbackProperty(() => pose.orientation, false),
+        box: {
+          dimensions: new Cesium.Cartesian3(...part.size),
+          material: Cesium.Color.fromCssColorString(part.color),
+        },
+      });
+      return { entity, pose };
+    });
+  }
+  const frame = Cesium.Transforms.headingPitchRollToFixedFrame(pos, hpr);
+  const level = Cesium.Transforms.headingPitchRollQuaternion(pos, hpr);
+  const angle = spinning ? (performance.now() / 1000) * (8 + f.throttle * 20) : 0;
+  const spun = Cesium.Quaternion.multiply(
+    level,
+    Cesium.Quaternion.fromAxisAngle(Cesium.Cartesian3.UNIT_Z, angle),
+    new Cesium.Quaternion()
+  );
+  HELICOPTER_PARTS.forEach((part, i) => {
+    helicopterParts[i].pose.position = Cesium.Matrix4.multiplyByPoint(
+      frame,
+      new Cesium.Cartesian3(...part.at),
+      new Cesium.Cartesian3()
+    );
+    helicopterParts[i].pose.orientation = part.spin ? spun : level;
+  });
+}
+
+function applyPlayerVisibility() {
+  const helicopter = playerType === "helicopter";
+  if (aircraftEntity) aircraftEntity.show = playerVisible && !helicopter;
+  for (const { entity } of helicopterParts) entity.show = playerVisible && helicopter;
+}
+
+export function syncAircraftEntity(f, type = "jet", flying = false) {
   if (!aircraftEntity || !f || !viewer) return;
   const pos = Cesium.Cartesian3.fromDegrees(f.lon, f.lat, f.alt);
+  playerType = type;
+  if (type === "helicopter") {
+    const hpr = new Cesium.HeadingPitchRoll(modelHeadingFromFlight(f.heading), f.pitch, f.roll);
+    syncHelicopter(f, pos, hpr, flying && !f.crashed);
+  }
+  applyPlayerVisibility();
   aircraftEntity.position = pos;
   aircraftEntity.orientation = Cesium.Transforms.headingPitchRollQuaternion(
     pos,
@@ -279,12 +340,20 @@ export function syncCameraFromFlight(f) {
   viewer.scene.requestRender();
 }
 
-export function syncChaseCamera(f, cameraZoom = 1) {
+export function syncChaseCamera(f, cameraZoom = 1, type = "jet") {
   if (!viewer || !f) return;
   viewer.trackedEntity = undefined;
 
   const position = Cesium.Cartesian3.fromDegrees(f.lon, f.lat, f.alt);
   const zoom = Math.max(0.35, Math.min(3.5, cameraZoom || 1));
+  if (type === "helicopter") {
+    viewer.camera.lookAtTransform(
+      Cesium.Transforms.headingPitchRollToFixedFrame(position, new Cesium.HeadingPitchRoll(f.heading, 0, 0)),
+      new Cesium.Cartesian3(0, -30 * zoom, 9 * zoom)
+    );
+    viewer.scene.requestRender();
+    return;
+  }
   const range = Math.max(80, 90 + f.speed * 2.8) * zoom;
   const transform = Cesium.Transforms.headingPitchRollToFixedFrame(
     position,
@@ -341,7 +410,8 @@ export function flyToAirport(ap) {
 }
 
 export function setAircraftVisible(show) {
-  if (aircraftEntity) aircraftEntity.show = show;
+  playerVisible = show;
+  applyPlayerVisibility();
 }
 
 export function destroyGlobe() {
@@ -352,4 +422,5 @@ export function destroyGlobe() {
   }
   viewer = null;
   aircraftEntity = null;
+  helicopterParts = [];
 }

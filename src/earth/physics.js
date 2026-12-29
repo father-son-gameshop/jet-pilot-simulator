@@ -88,9 +88,9 @@ export function updateFlightPhysics(state, dt, terrainAlt) {
   return { horizontal, dt };
 }
 
-export function moveAlongHeading(f, horizontal, dt, Cesium) {
-  const east = Math.sin(f.heading) * horizontal * dt;
-  const north = Math.cos(f.heading) * horizontal * dt;
+export function moveAlongHeading(f, horizontal, dt, Cesium, course = f.heading) {
+  const east = Math.sin(course) * horizontal * dt;
+  const north = Math.cos(course) * horizontal * dt;
   const up = 0;
 
   const origin = Cesium.Cartesian3.fromDegrees(f.lon, f.lat, f.alt);
@@ -102,4 +102,35 @@ export function moveAlongHeading(f, horizontal, dt, Cesium) {
   f.lon = Cesium.Math.toDegrees(carto.longitude);
   f.lat = Cesium.Math.toDegrees(carto.latitude);
   // Keep pilot altitude — carto.height is ellipsoid/geoid and jumps on horizontal moves.
+}
+
+/** Move a body directly toward a lat/lon/alt target (missiles, homing projectiles). */
+export function moveTowardTarget(body, target, speed, dt, Cesium) {
+  const origin = Cesium.Cartesian3.fromDegrees(body.lon, body.lat, body.alt);
+  const dest = Cesium.Cartesian3.fromDegrees(target.lon, target.lat, target.alt);
+  const diff = Cesium.Cartesian3.subtract(dest, origin, new Cesium.Cartesian3());
+  const dist = Cesium.Cartesian3.magnitude(diff);
+  if (dist < 0.5) return;
+
+  const step = Math.min(speed * dt, dist);
+  const dir = Cesium.Cartesian3.normalize(diff, new Cesium.Cartesian3());
+  const delta = Cesium.Cartesian3.multiplyByScalar(dir, step, new Cesium.Cartesian3());
+  const next = Cesium.Cartesian3.add(origin, delta, new Cesium.Cartesian3());
+  const carto = Cesium.Cartographic.fromCartesian(next);
+
+  body.lon = Cesium.Math.toDegrees(carto.longitude);
+  body.lat = Cesium.Math.toDegrees(carto.latitude);
+  body.alt = carto.height;
+
+  const transform = Cesium.Transforms.eastNorthUpToFixedFrame(origin);
+  const inv = Cesium.Matrix4.inverse(transform, new Cesium.Matrix4());
+  const localVel = Cesium.Matrix4.multiplyByPointAsVector(
+    inv,
+    Cesium.Cartesian3.multiplyByScalar(dir, speed, new Cesium.Cartesian3()),
+    new Cesium.Cartesian3()
+  );
+  const horiz = Math.hypot(localVel.x, localVel.y);
+  body.heading = (Math.atan2(localVel.x, localVel.y) + Math.PI * 2) % (Math.PI * 2);
+  body.pitch = Math.atan2(localVel.z, Math.max(horiz, 0.01));
+  body.velocityEnu = { east: localVel.x, north: localVel.y, up: localVel.z };
 }

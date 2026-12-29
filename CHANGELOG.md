@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- **Helicopter game** (`helicopter.html`): its own flight model (rotor spool-up, torque, ground effect, vortex ring), instruments, rotor sound, six San Francisco helipads and, with a Cesium Ion token, 3D buildings.
+- **Helicopter** in Fly Earth: pick it under Aircraft or open `earth.html?aircraft=helicopter`. Jet-only features are off while flying it.
+
+## 0.2.1 — 2026-06-01
+
+### Fly Earth — combat realism
+
+- **Guns:** updated tracer behavior to a fast-moving segment (instead of a static full-length beam), with distance-based lifetime to better match high-speed cannon fire.
+- **Missiles:** increased effective flight speed with boost-style acceleration (fast ramp from launch speed to higher terminal speed) for more realistic closure.
+- **Missile guidance:** tuned turn/pitch response to preserve lock quality at higher speeds and improve hit reliability during maneuvering.
+- **Arcade-fast profile pass:** raised missile launch/max/acceleration tuning again and increased tracer speed/length for a more aggressive, high-tempo combat feel.
+- **AI combat behavior tuning (agent):** reduced wasteful close-range missile spam by using lock-target-aware selection and range/altitude gating, improving kill efficiency in automated runs.
+- **Agent diagnostics cleanup:** filtered non-actionable console noise (favicon/source-map 404) and tightened static-screen heuristics to reduce false-positive visual stall reports.
+- **Missile flight fix:** homing now uses direct 3D pursuit toward the locked target (not slow horizontal turns), so missiles fly straight at aircraft instead of sweeping sideways.
+- **Missile visuals:** billboard sprite (`/models/missile.png`), velocity-aligned orientation, exhaust glow, and smoke trail animation.
+
+---
+
 ## 0.2.0 — 2026-05-30
 
 ### Fly Earth — takeoff & speed

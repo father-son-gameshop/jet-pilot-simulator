@@ -1,5 +1,5 @@
 import { horizontalDistanceM } from "./traffic.js";
-import { moveAlongHeading } from "./physics.js";
+import { moveTowardTarget } from "./physics.js";
 import { computeNavTo } from "./nav.js";
 import { startWreck } from "./traffic-wreck.js";
 import {
@@ -16,11 +16,49 @@ const GUN_MAX_ALT_DIFF_M = 550;
 const MISSILE_COOLDOWN_S = 3.5;
 const MISSILE_LOCK_RANGE_M = 18000;
 const MISSILE_LOCK_CONE_RAD = 0.65;
-const MISSILE_SPEED_MPS = 1100;
+const MISSILE_LAUNCH_SPEED_MPS = 700;
+const MISSILE_MAX_SPEED_MPS = 3000;
+const MISSILE_ACCEL_MPS2 = 2100;
 const MISSILE_HIT_M = 180;
 const MISSILE_TTL_S = 30;
 
 const MAX_PROJECTILES = 20;
+const EARTH_RADIUS_M = 6371000;
+const MISSILE_SPAWN_OFFSET_M = 16;
+
+function primeMissileVelocity(msl, target, speed) {
+  const nav = computeNavTo(msl, target);
+  if (!nav || nav.distM < 1) return;
+  const pitch = Math.atan2(target.alt - msl.alt, nav.distM);
+  const h = nav.bearingRad;
+  msl.heading = h;
+  msl.pitch = pitch;
+  msl.velocityEnu = {
+    east: Math.sin(h) * Math.cos(pitch) * speed,
+    north: Math.cos(h) * Math.cos(pitch) * speed,
+    up: Math.sin(pitch) * speed,
+  };
+}
+
+function spawnOffsetFromFlight(flight, offsetM) {
+  const d = offsetM / EARTH_RADIUS_M;
+  const lat1 = (flight.lat * Math.PI) / 180;
+  const lon1 = (flight.lon * Math.PI) / 180;
+  const lat2 = Math.asin(
+    Math.sin(lat1) * Math.cos(d) + Math.cos(lat1) * Math.sin(d) * Math.cos(flight.heading)
+  );
+  const lon2 =
+    lon1 +
+    Math.atan2(
+      Math.sin(flight.heading) * Math.sin(d) * Math.cos(lat1),
+      Math.cos(d) - Math.sin(lat1) * Math.sin(lat2)
+    );
+  return {
+    lat: (lat2 * 180) / Math.PI,
+    lon: (lon2 * 180) / Math.PI,
+    alt: flight.alt + Math.sin(flight.pitch) * offsetM,
+  };
+}
 
 export function createCombatState() {
   return {
@@ -187,21 +225,25 @@ export function fireMissile(state) {
     state.combat.projectiles.shift();
   }
   const player = state.flight;
-  state.combat.projectiles.push({
+  const spawn = spawnOffsetFromFlight(player, MISSILE_SPAWN_OFFSET_M);
+  const msl = {
     id: `msl-${Date.now()}`,
     kind: "missile",
-    lat: player.lat,
-    lon: player.lon,
-    alt: player.alt,
+    lat: spawn.lat,
+    lon: spawn.lon,
+    alt: spawn.alt,
     heading: player.heading,
     pitch: 0.04,
     roll: 0,
-    speed: MISSILE_SPEED_MPS,
+    speed: MISSILE_LAUNCH_SPEED_MPS,
     targetId: lock.id,
     ttl: MISSILE_TTL_S,
-  });
+    velocityEnu: null,
+  };
+  state.combat.projectiles.push(msl);
   state.combat.lockId = lock.id;
   setCombatIntercept(state, lock.id);
+  primeMissileVelocity(msl, lock, msl.speed);
   state.combat.missileCooldown = MISSILE_COOLDOWN_S;
   state.combat.lastMissileFlash = performance.now();
   spawnMissileLaunchEffect(state);
@@ -210,17 +252,13 @@ export function fireMissile(state) {
 }
 
 function updateMissileProjectile(state, p, dt, Cesium) {
+  p.speed = Math.min(MISSILE_MAX_SPEED_MPS, p.speed + MISSILE_ACCEL_MPS2 * dt);
   const target = state.traffic.find((t) => t.id === p.targetId);
   if (target) {
-    const nav = computeNavTo(p, target);
-    if (nav) {
-      let err = nav.headingErrorRad;
-      p.heading = (p.heading + err * Math.min(1, dt * 2.8) + Math.PI * 2) % (Math.PI * 2);
-      const altErr = target.alt - p.alt;
-      p.pitch = Math.max(-0.2, Math.min(0.35, altErr * 0.0008));
-    }
+    moveTowardTarget(p, target, p.speed, dt, Cesium);
+  } else {
+    p.ttl = 0;
   }
-  moveAlongHeading(p, p.speed, dt, Cesium);
   p.ttl -= dt;
 
   for (const t of state.traffic) {
